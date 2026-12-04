@@ -61,7 +61,7 @@ func newTestBot(t *testing.T, deps tgDeps) (*tgBot, *[]string, *tgDeps) {
 		deps.ProfileURL = func() string { return "" }
 	}
 
-	b := &tgBot{cfg: cfg, deps: deps, api: srv.URL, http: srv.Client(), state: "", sess: map[int64]*tgsess{}}
+	b := &tgBot{cfg: cfg, deps: deps, api: srv.URL, http: srv.Client(), state: "", sess: map[int64]*tgsess{}, searchKW: map[int64]string{}}
 	return b, &paths, &deps
 }
 

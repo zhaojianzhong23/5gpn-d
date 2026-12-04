@@ -51,6 +51,9 @@ type tgBot struct {
 	off   int64
 	state string
 	sess  map[int64]*tgsess
+	// searchKW 记住每个聊天最近一次规则搜索关键词，供搜索结果里的删除按钮
+	// 删完回到同一份结果（callback 只带短标记 :s，避免长关键词撑爆 64 字节限制）。
+	searchKW map[int64]string
 	// chatMu 给每个聊天一把串行锁：同一个人连点几个按钮要按顺序生效，
 	// 但不同聊天之间不能互相挡——探测出口、拉远端规则这类操作动辄十几秒。
 	chatMu map[int64]*sync.Mutex
@@ -97,12 +100,13 @@ func startTelegram(cfg *Config, deps tgDeps) *tgBot {
 		logf("warn", "telegram.token 已配置但 admin_ids 为空，Bot 将拒绝所有操作")
 	}
 	b := &tgBot{
-		cfg:    cfg,
-		deps:   deps,
-		api:    "https://api.telegram.org/bot" + cfg.Telegram.Token,
-		state:  cfg.Telegram.StateFile,
-		sess:   map[int64]*tgsess{},
-		chatMu: map[int64]*sync.Mutex{},
+		cfg:      cfg,
+		deps:     deps,
+		api:      "https://api.telegram.org/bot" + cfg.Telegram.Token,
+		state:    cfg.Telegram.StateFile,
+		sess:     map[int64]*tgsess{},
+		searchKW: map[int64]string{},
+		chatMu:   map[int64]*sync.Mutex{},
 		http: &http.Client{
 			// 这个值要盖得住 getUpdates 的长轮询（25 秒）再加一次跨境往返。
 			// 以前是 45 秒配 30 秒轮询，链路一抖就整条请求超时，offset 没推进，

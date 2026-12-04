@@ -21,6 +21,7 @@ const (
 	pageRules
 	pageRuleList
 	pageRuleDelete
+	pageRuleSearch
 	pageSources
 	pageSourceDelete
 	pageSourceMap
@@ -46,6 +47,8 @@ func (b *tgBot) render(p page, arg string) (string, *tgKeyboard) {
 		return b.renderRuleList()
 	case pageRuleDelete:
 		return b.renderRuleDelete()
+	case pageRuleSearch:
+		return b.renderRuleSearch(arg)
 	case pageSources:
 		return b.renderSources()
 	case pageSourceDelete:
@@ -297,6 +300,7 @@ func (b *tgBot) renderRules() (string, *tgKeyboard) {
 	return text, &tgKeyboard{InlineKeyboard: [][]tgButton{
 		{{Text: "📄 规则列表", CallbackData: "r:list"}, {Text: "📚 规则集", CallbackData: "r:set"}},
 		{{Text: "➕ 添加规则", CallbackData: "r:add"}, {Text: "🗑 删除规则", CallbackData: "r:delsel"}},
+		{{Text: "🔍 搜索规则", CallbackData: "r:search"}},
 		{{Text: "➕ 添加规则集", CallbackData: "r:addset"}, {Text: "🗑 删规则集", CallbackData: "r:delsetsel"}},
 		{{Text: "🎯 分类 → 出口映射", CallbackData: "r:map"}},
 		{{Text: "🔄 更新规则", CallbackData: "r:up"}, {Text: toggle, CallbackData: "r:toggle"}},
@@ -359,6 +363,52 @@ func (b *tgBot) renderRuleDelete() (string, *tgKeyboard) {
 	if len(row) > 0 {
 		rows = append(rows, row)
 	}
+	rows = append(rows, []tgButton{{Text: "« 返回", CallbackData: "r"}})
+	return sb.String(), &tgKeyboard{InlineKeyboard: rows}
+}
+
+// renderRuleSearch 展示搜索结果，每条命中的规则带一个删除按钮（复用 r:delline）。
+// arg 是搜索关键词；整文件搜索，能命中删除页看不到的文件末尾规则。
+func (b *tgBot) renderRuleSearch(keyword string) (string, *tgKeyboard) {
+	if strings.TrimSpace(keyword) == "" {
+		return "🔍 搜索规则\n\n关键词为空。", backOnly([]tgButton{{Text: "🔍 重新搜索", CallbackData: "r:search"}})
+	}
+	const maxShow = 30
+	found, err := SearchLocalRules(b.deps.RulesFile, keyword, maxShow)
+	if err != nil {
+		return fmt.Sprintf("🔍 搜索规则\n\n搜索失败：%v", err), backOnly([]tgButton{{Text: "🔍 重新搜索", CallbackData: "r:search"}})
+	}
+	if len(found) == 0 {
+		return fmt.Sprintf("🔍 搜索「%s」\n\n没有匹配的规则。", keyword),
+			backOnly([]tgButton{{Text: "🔍 重新搜索", CallbackData: "r:search"}})
+	}
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("🔍 搜索「%s」— 命中 %d 条", keyword, len(found)))
+	if len(found) >= maxShow {
+		sb.WriteString("（最多显示 30 条，缩小关键词可精确查找）")
+	}
+	sb.WriteString("\n\n点编号删除该行：\n\n")
+	rows := [][]tgButton{}
+	var row []tgButton
+	for i, r := range found {
+		tgt := ""
+		if r.Target != "" {
+			tgt = " → " + r.Target
+		}
+		sb.WriteString(fmt.Sprintf("%d. [第%d行] %s,%s%s\n", i+1, r.Line, r.Type, r.Value, tgt))
+		row = append(row, tgButton{
+			Text:         strconv.Itoa(i + 1),
+			CallbackData: fmt.Sprintf("r:delline:%d:s", r.Line),
+		})
+		if len(row) == 5 {
+			rows = append(rows, row)
+			row = nil
+		}
+	}
+	if len(row) > 0 {
+		rows = append(rows, row)
+	}
+	rows = append(rows, []tgButton{{Text: "🔍 重新搜索", CallbackData: "r:search"}})
 	rows = append(rows, []tgButton{{Text: "« 返回", CallbackData: "r"}})
 	return sb.String(), &tgKeyboard{InlineKeyboard: rows}
 }
@@ -596,6 +646,11 @@ func (b *tgBot) onCallback(chatID, msgID int64, data string) {
 		b.goPage(chatID, msgID, pageRuleSettings, "")
 	case data == "r:delsel":
 		b.goPage(chatID, msgID, pageRuleDelete, "")
+	case data == "r:search":
+		b.askInput(chatID, msgID, "search_rule", "",
+			"🔍 搜索规则\n\n发一个关键词，模糊匹配域名/类型/出口：\n\n"+
+				"例：\nspeedtest\nqq.com\nproxy:香港\n\n"+
+				"会搜整份规则文件（含删除页看不到的末尾规则），列出命中的行，点编号即可删除。\n发 /cancel 取消。")
 	case data == "r:delsetsel":
 		b.goPage(chatID, msgID, pageSourceDelete, "")
 	case data == "r:map":
@@ -688,14 +743,27 @@ func (b *tgBot) onCallback(chatID, msgID int64, data string) {
 		text, kb := b.renderRuleSettings()
 		b.editMessage(chatID, msgID, "✅ FINAL 已改为 "+act+"\n\n"+text, kb)
 	case strings.HasPrefix(data, "r:delline:"):
-		lineStr := strings.TrimPrefix(data, "r:delline:")
+		rest := strings.TrimPrefix(data, "r:delline:")
+		// 兼容两种格式：r:delline:<行号>（来自删除页）和
+		// r:delline:<行号>:s（来自搜索结果，删完回到同一份搜索结果）
+		parts := strings.SplitN(rest, ":", 2)
+		lineStr := parts[0]
 		line, _ := strconv.Atoi(lineStr)
 		if err := RemoveLocalRuleLine(b.deps.RulesFile, line); err != nil {
 			b.editMessage(chatID, msgID, "❌ 删除失败："+err.Error(), backOnly())
 			return
 		}
 		_ = b.deps.ReloadLocal()
-		text, kb := b.renderRuleDelete()
+		var text string
+		var kb *tgKeyboard
+		if len(parts) == 2 && parts[1] == "s" {
+			b.mu.Lock()
+			kw := b.searchKW[chatID]
+			b.mu.Unlock()
+			text, kb = b.renderRuleSearch(kw)
+		} else {
+			text, kb = b.renderRuleDelete()
+		}
 		b.editMessage(chatID, msgID, "✅ 已删除第 "+lineStr+" 行\n\n"+text, kb)
 	case strings.HasPrefix(data, "r:delset:"):
 		name := strings.TrimPrefix(data, "r:delset:")
@@ -918,6 +986,18 @@ func (b *tgBot) onInput(chatID int64, s *tgsess, text string) {
 		}
 		b.sendMessage(chatID, fmt.Sprintf("✅ 已添加\nDOMAIN-SUFFIX,%s → %s", domain, displayTarget(target)), backOnly(
 			[]tgButton{{Text: "📄 看规则列表", CallbackData: "r:list"}}))
+
+	case "search_rule":
+		b.clearSess(chatID)
+		kw := strings.TrimSpace(text)
+		b.mu.Lock()
+		if b.searchKW == nil {
+			b.searchKW = map[int64]string{}
+		}
+		b.searchKW[chatID] = kw
+		b.mu.Unlock()
+		text2, kb := b.renderRuleSearch(kw)
+		b.sendMessage(chatID, text2, kb)
 
 	case "add_set":
 		b.clearSess(chatID)

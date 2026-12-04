@@ -87,6 +87,62 @@ func AddLocalRule(path, typ, value, target string) error {
 	return err
 }
 
+// SearchLocalRules 在所有可编辑规则行里按关键词模糊匹配，返回命中项（带真实行号）。
+// 关键词大小写不敏感；域名、类型、出口任一包含关键词即命中。max 限制返回条数（<=0 时不限制）。
+// 整文件单次线性扫描，11 万行级别也能瞬间完成。
+func SearchLocalRules(path, keyword string, max int) ([]localRule, error) {
+	kw := strings.ToLower(strings.TrimSpace(keyword))
+	if kw == "" {
+		return nil, fmt.Errorf("关键词为空")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []localRule
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	line := 0
+	for sc.Scan() {
+		line++
+		raw := strings.TrimSpace(sc.Text())
+		trimmed := raw
+		if i := strings.Index(trimmed, " #"); i > 0 {
+			trimmed = strings.TrimSpace(trimmed[:i])
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") {
+			continue
+		}
+		parts := strings.Split(trimmed, ",")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		typ := strings.ToUpper(parts[0])
+		switch typ {
+		case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD":
+		default:
+			continue
+		}
+		if len(parts) < 3 {
+			continue
+		}
+		_, target, _ := parseActionTarget(parts[2])
+		r := localRule{Line: line, Type: typ, Value: parts[1], Target: target, Raw: raw}
+		// 域名 / 类型 / 出口任一命中（都不区分大小写）
+		if !strings.Contains(strings.ToLower(r.Value), kw) &&
+			!strings.Contains(strings.ToLower(r.Type), kw) &&
+			!strings.Contains(strings.ToLower(r.Target), kw) {
+			continue
+		}
+		out = append(out, r)
+		if max > 0 && len(out) >= max {
+			break
+		}
+	}
+	return out, sc.Err()
+}
+
 // RemoveLocalRuleLine 删除指定行，其余内容原样保留。
 func RemoveLocalRuleLine(path string, line int) error {
 	raw, err := os.ReadFile(path)
