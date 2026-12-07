@@ -872,7 +872,7 @@ else
   "gateway_ip": "$GATEWAY_IP",
   "client_cidr": ["$CLIENT_CIDR"],
   "ecs": "${ECS:-139.226.48.1}",
-  "remote_dns": ["8.8.8.8", "9.9.9.9", "1.1.1.1"],
+  "remote_dns": ["8.8.8.8", "8.8.4.4", "208.67.222.222", "64.6.64.6", "74.82.42.42"],
   "local_dns": ["223.5.5.5:53", "119.29.29.29:53", "223.6.6.6:53"],
   "mihomo_bin": "/usr/local/bin/mihomo",
   "exits": $EXITS_JSON,

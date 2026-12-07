@@ -160,7 +160,7 @@ func defaultConfig() *Config {
 	// 从境外实测可用的一组：101.226.4.6 从东京走 UDP 完全不通、只能靠 TCP
 	// 兜底（每次冷查询白等近 6 秒），换成这三家。
 	c.LocalDNS = []string{"223.5.5.5:53", "119.29.29.29:53", "223.6.6.6:53"}
-	c.RemoteDNS = []string{"8.8.8.8", "9.9.9.9", "1.1.1.1"}
+	c.RemoteDNS = []string{"8.8.8.8", "8.8.4.4", "208.67.222.222", "64.6.64.6", "74.82.42.42"}
 	c.Exits = []Exit{{Name: ExitDirect, Type: "direct"}}
 	c.DefaultExit = ExitDirect
 	c.Routing = true
